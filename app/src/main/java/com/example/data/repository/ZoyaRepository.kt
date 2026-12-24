@@ -19,9 +19,11 @@ import com.example.domain.model.ThemePreference
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.model.VoiceStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -128,10 +130,11 @@ class ZoyaRepository(
             }
 
             val pwdSalt = security.generateSaltBase64()
-            val pwdHash = security.hashSecret(password, pwdSalt)
             val recoveryCode = security.generateRecoveryCode()
             val recSalt = security.generateSaltBase64()
-            val recHash = security.hashSecret(recoveryCode, recSalt)
+            val (pwdHash, recHash) = withContext(Dispatchers.Default) {
+                security.hashSecret(password, pwdSalt) to security.hashSecret(recoveryCode, recSalt)
+            }
             val mfaSecret = if (role == UserRole.CREATOR) security.generateMfaSecretBase32() else null
             val mfaEncrypted = mfaSecret?.let { security.encryptWithKeystore(it) }
 
@@ -183,7 +186,10 @@ class ZoyaRepository(
                 logEvent(LogCategory.SECURITY, "LOGIN_BLOCKED", "Deactivated account login blocked", cleanEmail, "WARN")
                 throw IllegalStateException("This account has been deactivated by an administrator.")
             }
-            if (!security.verifySecret(password, user.passwordSalt, user.passwordHash)) {
+            val passwordMatches = withContext(Dispatchers.Default) {
+                security.verifySecret(password, user.passwordSalt, user.passwordHash)
+            }
+            if (!passwordMatches) {
                 val count = security.recordFailedAttempt(cleanEmail)
                 logEvent(LogCategory.SECURITY, "LOGIN_FAILED", "Invalid password attempt #$count", cleanEmail, "WARN")
                 throw IllegalArgumentException("Invalid email or password.")
@@ -229,19 +235,32 @@ class ZoyaRepository(
     suspend fun recoverPassword(email: String, recoveryCode: String, newPassword: String): Result<String> {
         return try {
             val cleanEmail = email.trim().lowercase()
+            val recoverKey = "recover:$cleanEmail"
+            val lockoutSec = security.checkRateLimit(recoverKey)
+            if (lockoutSec > 0L) {
+                throw IllegalStateException("Too many recovery attempts. Try again in ${lockoutSec}s.")
+            }
             val user = userDao.getByEmail(cleanEmail)
-                ?: throw IllegalArgumentException("Account not found for that email.")
+                ?: run {
+                    security.recordFailedAttempt(recoverKey)
+                    throw IllegalArgumentException("Account not found for that email.")
+                }
             security.validatePassword(newPassword)?.let { throw IllegalArgumentException(it) }
             val normalizedCode = recoveryCode.trim().uppercase()
-            if (!security.verifySecret(normalizedCode, user.recoveryCodeSalt, user.recoveryCodeHash)) {
+            val codeMatches = withContext(Dispatchers.Default) {
+                security.verifySecret(normalizedCode, user.recoveryCodeSalt, user.recoveryCodeHash)
+            }
+            if (!codeMatches) {
+                security.recordFailedAttempt(recoverKey)
                 logEvent(LogCategory.SECURITY, "RECOVERY_FAILED", "Invalid recovery code", cleanEmail, "WARN")
                 throw IllegalArgumentException("Recovery code does not match.")
             }
             val newSalt = security.generateSaltBase64()
-            val newHash = security.hashSecret(newPassword, newSalt)
             val nextRecovery = security.generateRecoveryCode()
             val nextRecSalt = security.generateSaltBase64()
-            val nextRecHash = security.hashSecret(nextRecovery, nextRecSalt)
+            val (newHash, nextRecHash) = withContext(Dispatchers.Default) {
+                security.hashSecret(newPassword, newSalt) to security.hashSecret(nextRecovery, nextRecSalt)
+            }
             userDao.update(
                 user.copy(
                     passwordHash = newHash,
@@ -250,6 +269,7 @@ class ZoyaRepository(
                     recoveryCodeSalt = nextRecSalt,
                 )
             )
+            security.clearRateLimit(recoverKey)
             security.clearRateLimit(cleanEmail)
             logEvent(LogCategory.SECURITY, "PASSWORD_RECOVERED", "Password reset via recovery code", cleanEmail)
             Result.success(nextRecovery)
@@ -374,7 +394,13 @@ class ZoyaRepository(
         )
         chatDao.insertMessage(msg)
         if (role == "USER") {
-            chatDao.touchSession(userId, sessionId, security.sanitizeText(content, 42), System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val existingSession = chatDao.getSessionById(userId, sessionId)
+            if (existingSession == null || existingSession.title.isBlank() || existingSession.title == "New Conversation") {
+                chatDao.touchSession(userId, sessionId, security.sanitizeText(content, 42), now)
+            } else {
+                chatDao.touchSessionTimestamp(userId, sessionId, now)
+            }
         }
         return msg
     }

@@ -24,15 +24,18 @@ import com.example.domain.model.UserRole
 import com.example.domain.model.VoiceOrbState
 import com.example.domain.model.VoiceStyle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface AuthUiState {
     data object Checking : AuthUiState
@@ -72,7 +75,7 @@ class ZoyaViewModel(
     private val _activeSessionId = MutableStateFlow<String?>(null)
     val activeSessionId: StateFlow<String?> = _activeSessionId.asStateFlow()
 
-    private val _deviceInfo = MutableStateFlow(deviceExecutor.readDeviceInfo())
+    private val _deviceInfo = MutableStateFlow(deviceExecutor.readDeviceInfo(cachedAppCount = 0))
     val deviceInfo: StateFlow<DeviceInfoSnapshot> = _deviceInfo.asStateFlow()
 
     private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
@@ -83,6 +86,12 @@ class ZoyaViewModel(
 
     private val _isGeneratingReply = MutableStateFlow(false)
     val isGeneratingReply: StateFlow<Boolean> = _isGeneratingReply.asStateFlow()
+
+    private val _speakingMessageId = MutableStateFlow<String?>(null)
+    val speakingMessageId: StateFlow<String?> = _speakingMessageId.asStateFlow()
+
+    private val _openReminderDialogRequested = MutableStateFlow(false)
+    val openReminderDialogRequested: StateFlow<Boolean> = _openReminderDialogRequested.asStateFlow()
 
     val themeOverride: StateFlow<ThemePreference> = repository.themeOverrideFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemePreference.DARK)
@@ -119,21 +128,25 @@ class ZoyaViewModel(
         if (uid == null) flowOf(emptyList()) else repository.observeReminders(uid)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val adminUsers: StateFlow<List<UserProfile>> = currentUser.flatMapLatest { user ->
-        if (user != null && (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)) {
-            repository.observeAllUsers(user)
-        } else {
-            flowOf(emptyList())
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val adminUsers: StateFlow<List<UserProfile>> = currentUser
+        .distinctUntilChangedBy { it?.id to it?.role }
+        .flatMapLatest { user ->
+            if (user != null && (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)) {
+                repository.observeAllUsers(user)
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val adminLogs: StateFlow<List<AuditLogEntity>> = currentUser.flatMapLatest { user ->
-        if (user != null && (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)) {
-            repository.observeLogs(user)
-        } else {
-            flowOf(emptyList())
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val adminLogs: StateFlow<List<AuditLogEntity>> = currentUser
+        .distinctUntilChangedBy { it?.id to it?.role }
+        .flatMapLatest { user ->
+            if (user != null && (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)) {
+                repository.observeLogs(user)
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val orbState: StateFlow<VoiceOrbState> = voiceEngine.orbState
     val rmsLevel: StateFlow<Float> = voiceEngine.rmsLevel
@@ -155,7 +168,14 @@ class ZoyaViewModel(
             } else {
                 _authState.value = AuthUiState.SignedOut
             }
-            _installedApps.value = deviceExecutor.listLaunchableApps()
+            refreshDeviceInfo()
+        }
+        viewModelScope.launch {
+            orbState.collect { state ->
+                if (state != VoiceOrbState.SPEAKING) {
+                    _speakingMessageId.value = null
+                }
+            }
         }
     }
 
@@ -183,6 +203,7 @@ class ZoyaViewModel(
                     _authState.value = AuthUiState.SignedIn(outcome.profile)
                     _registrationOutcome.value = outcome
                     _activeSessionId.value = null
+                    repository.setThemePreference(outcome.profile.themePreference)
                     _feedbackMessage.value = "Welcome to ZOYA, ${outcome.profile.displayName}!"
                 }
                 .onFailure { _errorMessage.value = it.message ?: "Registration failed." }
@@ -242,6 +263,10 @@ class ZoyaViewModel(
             repository.logout(email)
             _activeUserId.value = null
             _activeSessionId.value = null
+            _exportedJson.value = null
+            _registrationOutcome.value = null
+            _errorMessage.value = null
+            _openReminderDialogRequested.value = false
             _authState.value = AuthUiState.SignedOut
             _feedbackMessage.value = "Signed out safely."
         }
@@ -256,6 +281,10 @@ class ZoyaViewModel(
                 .onSuccess {
                     _activeUserId.value = null
                     _activeSessionId.value = null
+                    _exportedJson.value = null
+                    _registrationOutcome.value = null
+                    _errorMessage.value = null
+                    _openReminderDialogRequested.value = false
                     _authState.value = AuthUiState.SignedOut
                     _feedbackMessage.value = "Account and isolated data deleted."
                 }
@@ -305,7 +334,7 @@ class ZoyaViewModel(
                 repository.saveMessage(user.id, sid, "USER", clean, user.preferredLanguage, isPlaceholder = false)
                 val context = repository.getContextMessages(user.id, sid)
                 val reply = aiRepository.generateReply(clean, user.preferredLanguage, user.personality, context)
-                repository.saveMessage(
+                val savedReply = repository.saveMessage(
                     userId = user.id,
                     sessionId = sid,
                     role = "ASSISTANT",
@@ -316,7 +345,15 @@ class ZoyaViewModel(
                 )
                 voiceEngine.setIdle("Ready")
                 if (speakReply) {
-                    voiceEngine.speak(reply.text, user.preferredLanguage, user.voiceStyle, user.speechSpeed, user.speechPitch)
+                    val latestUser = currentUser.value ?: user
+                    _speakingMessageId.value = savedReply.id
+                    voiceEngine.speak(
+                        reply.text,
+                        latestUser.preferredLanguage,
+                        latestUser.voiceStyle,
+                        latestUser.speechSpeed,
+                        latestUser.speechPitch,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -347,9 +384,14 @@ class ZoyaViewModel(
         }
     }
 
-    fun speakMessage(text: String) {
+    fun speakMessage(messageId: String, text: String) {
         val user = currentUser.value ?: return
+        _speakingMessageId.value = messageId
         voiceEngine.speak(text, user.preferredLanguage, user.voiceStyle, user.speechSpeed, user.speechPitch)
+    }
+
+    fun consumeReminderDialogRequest() {
+        _openReminderDialogRequested.value = false
     }
 
     fun previewVoice(style: VoiceStyle, speed: Float, pitch: Float, language: AppLanguage) {
@@ -413,11 +455,22 @@ class ZoyaViewModel(
     }
 
     fun refreshDeviceInfo() {
-        _deviceInfo.value = deviceExecutor.readDeviceInfo()
-        _installedApps.value = deviceExecutor.listLaunchableApps()
+        viewModelScope.launch {
+            val (apps, info) = withContext(Dispatchers.IO) {
+                val launchable = deviceExecutor.listLaunchableApps()
+                val snapshot = deviceExecutor.readDeviceInfo(cachedAppCount = launchable.size)
+                launchable to snapshot
+            }
+            _installedApps.value = apps
+            _deviceInfo.value = info
+        }
     }
 
     fun runDeviceAction(tag: String) {
+        if (tag == "CREATE_REMINDER") {
+            _openReminderDialogRequested.value = true
+            return
+        }
         val user = currentUser.value
         deviceExecutor.executeActionTag(tag)
             .onSuccess { msg -> _feedbackMessage.value = msg }

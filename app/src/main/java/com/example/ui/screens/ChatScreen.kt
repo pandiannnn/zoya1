@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
@@ -61,7 +66,7 @@ import com.example.ui.components.AiFirebaseNoticeBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalZoyaGlass
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     user: UserProfile,
@@ -70,9 +75,10 @@ fun ChatScreen(
     messages: List<ChatMessageEntity>,
     orbState: VoiceOrbState,
     isGenerating: Boolean,
+    speakingMessageId: String?,
     onSendMessage: (String) -> Unit,
     onVoiceTap: () -> Unit,
-    onSpeakMessage: (String) -> Unit,
+    onSpeakMessage: (String, String) -> Unit,
     onStopSpeaking: () -> Unit,
     onRunDeviceAction: (String) -> Unit,
     onNewSession: () -> Unit,
@@ -211,23 +217,24 @@ fun ChatScreen(
                                     )
                                     if (!isUser) {
                                         Spacer(Modifier.height(8.dp))
-                                        Row(
+                                        val isThisSpeaking = orbState == VoiceOrbState.SPEAKING && speakingMessageId == msg.id
+                                        FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
                                             AssistChip(
                                                 onClick = {
-                                                    if (orbState == VoiceOrbState.SPEAKING) onStopSpeaking()
-                                                    else onSpeakMessage(msg.content)
+                                                    if (isThisSpeaking) onStopSpeaking()
+                                                    else onSpeakMessage(msg.id, msg.content)
                                                 },
                                                 leadingIcon = {
                                                     Icon(
-                                                        if (orbState == VoiceOrbState.SPEAKING) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                                                        if (isThisSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
                                                         contentDescription = null,
                                                         modifier = Modifier.size(16.dp),
                                                     )
                                                 },
-                                                label = { Text(if (orbState == VoiceOrbState.SPEAKING) "Stop" else "Speak") },
+                                                label = { Text(if (isThisSpeaking) "Stop" else "Speak") },
                                             )
                                             msg.actionTag?.let { tag ->
                                                 AssistChip(
@@ -269,6 +276,16 @@ fun ChatScreen(
                     placeholder = { Text("Ask ZOYA anything...") },
                     singleLine = false,
                     maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (draft.isNotBlank() && !isGenerating) {
+                                val toSend = draft
+                                draft = ""
+                                onSendMessage(toSend)
+                            }
+                        }
+                    ),
                     modifier = Modifier.weight(1f).testTag("chat_message_input"),
                 )
                 FilledIconButton(
@@ -299,26 +316,31 @@ fun ChatScreen(
                 if (sessions.isEmpty()) {
                     Text("No saved conversations yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    sessions.forEach { session ->
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            elevated = session.id == activeSessionId,
-                            onClick = {
-                                onSelectSession(session.id)
-                                showSessionsSheet = false
-                            },
-                        ) {
-                            Row(
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(sessions, key = { it.id }) { session ->
+                            GlassCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                elevated = session.id == activeSessionId,
+                                onClick = {
+                                    onSelectSession(session.id)
+                                    showSessionsSheet = false
+                                },
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(session.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${session.language} • ${session.personality}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { onDeleteSession(session.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete session")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(session.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${session.language} • ${session.personality}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = { onDeleteSession(session.id) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete session")
+                                    }
                                 }
                             }
                         }

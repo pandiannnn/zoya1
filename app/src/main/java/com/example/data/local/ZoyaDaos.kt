@@ -75,6 +75,12 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET updatedAt = :time, title = :title WHERE id = :sessionId AND userId = :userId")
     suspend fun touchSession(userId: String, sessionId: String, title: String, time: Long)
 
+    @Query("UPDATE chat_sessions SET updatedAt = :time WHERE id = :sessionId AND userId = :userId")
+    suspend fun touchSessionTimestamp(userId: String, sessionId: String, time: Long)
+
+    @Query("SELECT * FROM chat_sessions WHERE id = :sessionId AND userId = :userId LIMIT 1")
+    suspend fun getSessionById(userId: String, sessionId: String): ChatSessionEntity?
+
     @Query("DELETE FROM chat_sessions WHERE id = :sessionId AND userId = :userId")
     suspend fun deleteSession(userId: String, sessionId: String)
 

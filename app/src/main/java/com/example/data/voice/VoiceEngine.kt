@@ -81,6 +81,18 @@ class VoiceEngine(private val context: Context) {
                             }
                         }
 
+                        override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                            if (_orbState.value == VoiceOrbState.SPEAKING) {
+                                _orbState.value = VoiceOrbState.IDLE
+                                _voiceStatusMessage.value = if (interrupted) "Voice interrupted" else "Ready"
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            _orbState.value = VoiceOrbState.ERROR
+                            _voiceStatusMessage.value = "Voice playback unavailable on this device."
+                        }
+
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             _orbState.value = VoiceOrbState.ERROR
@@ -141,6 +153,13 @@ class VoiceEngine(private val context: Context) {
 
                     override fun onError(error: Int) {
                         _rmsLevel.value = 0f
+                        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                            try {
+                                speechRecognizer?.destroy()
+                            } catch (_: Exception) {
+                            }
+                            speechRecognizer = null
+                        }
                         if (activeWakeLoop && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                             _orbState.value = VoiceOrbState.IDLE
                             _voiceStatusMessage.value = "Waiting for \"Hey ZOYA\" (tap mic anytime)"
@@ -161,7 +180,11 @@ class VoiceEngine(private val context: Context) {
                                 val wakeIdx = lower.indexOf("hey zoya").takeIf { it >= 0 }
                                     ?: lower.indexOf("zoya").takeIf { it >= 0 }
                                 if (wakeIdx != null) {
-                                    val stripped = text.substring((wakeIdx + if (lower.startsWith("hey zoya", wakeIdx)) 8 else 4).coerceAtMost(text.length)).trim()
+                                    val phraseLen = if (lower.startsWith("hey zoya", wakeIdx)) 8 else 4
+                                    val stripped = text
+                                        .substring((wakeIdx + phraseLen).coerceAtMost(text.length))
+                                        .trimStart(',', '.', '!', '?', ':', ';', '-', ' ')
+                                        .trim()
                                     _orbState.value = VoiceOrbState.IDLE
                                     _voiceStatusMessage.value = "Wake phrase detected!"
                                     onFinalTranscript?.invoke(stripped.ifBlank { "Hello ZOYA" })
@@ -293,10 +316,12 @@ class VoiceEngine(private val context: Context) {
             val voices = engine.voices.orEmpty()
             val byLang = voices.filter { it.locale.language == locale.language }
             val candidates = if (byLang.isNotEmpty()) byLang else voices.toList()
-            val genderKeyword = if (gender == VoiceGender.FEMALE) listOf("female", "sfg", "tpd", "f") else listOf("male", "iom", "iob", "m")
             candidates.firstOrNull { v ->
-                val name = v.name.lowercase()
-                genderKeyword.any { kw -> kw.length > 1 && kw in name }
+                val name = v.name.lowercase(Locale.ROOT)
+                when (gender) {
+                    VoiceGender.FEMALE -> "female" in name || "sfg" in name || "tpd" in name
+                    VoiceGender.MALE -> "female" !in name && ("male" in name || "iom" in name || "iob" in name)
+                }
             } ?: candidates.firstOrNull()
         } catch (_: Exception) {
             null

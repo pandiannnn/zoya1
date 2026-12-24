@@ -208,6 +208,8 @@ fun VoiceStudioScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 VoiceGender.entries.forEach { gender ->
+                    val enabled = if (gender == VoiceGender.FEMALE) appConfig.voiceFemaleEnabled else appConfig.voiceMaleEnabled
+                    val count = if (enabled) VoiceStyle.forGender(gender).size else 0
                     FilterChip(
                         selected = selectedGender == gender,
                         onClick = { selectedGender = gender },
@@ -218,8 +220,20 @@ fun VoiceStudioScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                         },
-                        label = { Text("${gender.displayName} Voices (6)") },
+                        label = { Text("${gender.displayName} Voices ($count)") },
                         modifier = Modifier.testTag("voice_gender_${gender.name.lowercase()}"),
+                    )
+                }
+            }
+        }
+
+        if (availableVoices.isEmpty()) {
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp)) {
+                    Text(
+                        text = "${selectedGender.displayName} voice profiles are currently disabled by the Creator administrator.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

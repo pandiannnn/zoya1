@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val container = AppContainer(applicationContext)
+        val container = AppContainer.getInstance(applicationContext)
         setContent {
             val viewModel: ZoyaViewModel = viewModel(
                 factory = viewModelFactory {
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                             repository = container.zoyaRepository,
                             aiRepository = container.aiRepository,
                             deviceExecutor = container.deviceActionExecutor,
-                            voiceEngine = container.voiceEngine,
+                            voiceEngine = container.createVoiceEngine(),
                         )
                     }
                 }
@@ -145,6 +145,8 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
         val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
         val recentMessages by viewModel.recentMessages.collectAsStateWithLifecycle()
         val isGenerating by viewModel.isGeneratingReply.collectAsStateWithLifecycle()
+        val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
+        val openReminderRequested by viewModel.openReminderDialogRequested.collectAsStateWithLifecycle()
         val reminders by viewModel.reminders.collectAsStateWithLifecycle()
         val deviceInfo by viewModel.deviceInfo.collectAsStateWithLifecycle()
         val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
@@ -153,13 +155,14 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
         val adminLogs by viewModel.adminLogs.collectAsStateWithLifecycle()
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val micRationale = context.getString(R.string.mic_permission_rationale)
         val micPermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
             if (granted) {
                 viewModel.toggleVoiceListening()
             } else {
-                viewModel.voiceEngine.setIdle("Mic permission denied. Use text chat anytime.")
+                viewModel.voiceEngine.setIdle(micRationale)
             }
         }
 
@@ -168,14 +171,6 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
                 PackageManager.PERMISSION_GRANTED
             if (granted) viewModel.toggleVoiceListening()
             else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-
-        LaunchedEffect(errorMsg, feedbackMsg) {
-            val msg = errorMsg ?: feedbackMsg
-            if (!msg.isNullOrBlank()) {
-                snackbarHostState.showSnackbar(msg)
-                viewModel.clearNotices()
-            }
         }
 
         when {
@@ -207,6 +202,24 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: Routes.HOME
+
+                LaunchedEffect(errorMsg, feedbackMsg) {
+                    val msg = errorMsg ?: feedbackMsg
+                    if (!msg.isNullOrBlank()) {
+                        snackbarHostState.showSnackbar(msg)
+                        viewModel.clearNotices()
+                    }
+                }
+
+                LaunchedEffect(openReminderRequested) {
+                    if (openReminderRequested && currentRoute != Routes.DEVICE) {
+                        navController.navigate(Routes.DEVICE) {
+                            popUpTo(Routes.HOME) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                }
 
                 val tabs = remember {
                     listOf(
@@ -332,6 +345,7 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
                                             messages = messages,
                                             orbState = orbState,
                                             isGenerating = isGenerating,
+                                            speakingMessageId = speakingMessageId,
                                             onSendMessage = { viewModel.sendMessage(it, speakReply = false) },
                                             onVoiceTap = requestMicAndListen,
                                             onSpeakMessage = viewModel::speakMessage,
@@ -365,6 +379,8 @@ private fun ZoyaRootApp(viewModel: ZoyaViewModel) {
                                             deviceInfo = deviceInfo,
                                             installedApps = installedApps,
                                             reminders = reminders,
+                                            autoOpenReminderDialog = openReminderRequested,
+                                            onConsumeAutoOpenReminder = viewModel::consumeReminderDialogRequest,
                                             onRunAction = viewModel::runDeviceAction,
                                             onRefreshDevice = viewModel::refreshDeviceInfo,
                                             onSetAlarm = viewModel::setAlarm,

@@ -9,12 +9,24 @@ import com.example.data.repository.ZoyaRepository
 import com.example.data.security.SecurityManager
 import com.example.data.voice.VoiceEngine
 
-class AppContainer(context: Context) {
+class AppContainer private constructor(context: Context) {
     private val appContext = context.applicationContext
     val database: ZoyaDatabase = ZoyaDatabase.getInstance(appContext)
     val securityManager: SecurityManager = SecurityManager()
     val zoyaRepository: ZoyaRepository = ZoyaRepository(appContext, database, securityManager)
     val aiRepository: AiRepository = PlaceholderAiRepository()
     val deviceActionExecutor: DeviceActionExecutor = DeviceActionExecutor(appContext)
-    val voiceEngine: VoiceEngine = VoiceEngine(appContext)
+
+    fun createVoiceEngine(): VoiceEngine = VoiceEngine(appContext)
+
+    companion object {
+        @Volatile
+        private var instance: AppContainer? = null
+
+        fun getInstance(context: Context): AppContainer {
+            return instance ?: synchronized(this) {
+                instance ?: AppContainer(context.applicationContext).also { instance = it }
+            }
+        }
+    }
 }

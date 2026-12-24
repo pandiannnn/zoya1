@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -29,7 +30,7 @@ class SecurityManager {
     )
 
     private val secureRandom = SecureRandom()
-    private val failedAttempts = mutableMapOf<String, AttemptState>()
+    private val failedAttempts = ConcurrentHashMap<String, AttemptState>()
 
     fun generateSaltBase64(): String {
         val salt = ByteArray(16)
@@ -47,9 +48,13 @@ class SecurityManager {
     }
 
     fun verifySecret(secret: String, saltBase64: String, expectedHashBase64: String): Boolean {
-        val actual = Base64.decode(hashSecret(secret, saltBase64), Base64.NO_WRAP)
-        val expected = Base64.decode(expectedHashBase64, Base64.NO_WRAP)
-        return MessageDigest.isEqual(actual, expected)
+        return try {
+            val actual = Base64.decode(hashSecret(secret, saltBase64), Base64.NO_WRAP)
+            val expected = Base64.decode(expectedHashBase64, Base64.NO_WRAP)
+            MessageDigest.isEqual(actual, expected)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun generateRecoveryCode(): String {
@@ -116,7 +121,9 @@ class SecurityManager {
             when {
                 payload.startsWith(KEYSTORE_PREFIX) -> {
                     val raw = Base64.decode(payload.removePrefix(KEYSTORE_PREFIX), Base64.NO_WRAP)
+                    if (raw.size <= 1) return null
                     val ivSize = raw[0].toInt() and 0xFF
+                    if (ivSize !in 1..16 || 1 + ivSize >= raw.size) return null
                     val iv = raw.copyOfRange(1, 1 + ivSize)
                     val ciphertext = raw.copyOfRange(1 + ivSize, raw.size)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -142,19 +149,20 @@ class SecurityManager {
     fun recordFailedAttempt(accountKey: String): Int {
         val key = accountKey.lowercase()
         val now = System.currentTimeMillis()
-        val current = failedAttempts[key]
-        val attempts = if (current != null && now - current.lastAttemptMs < 15 * 60_000L) {
-            current.attempts + 1
-        } else {
-            1
+        val updated = failedAttempts.compute(key) { _, current ->
+            val attempts = if (current != null && now - current.lastAttemptMs < 15 * 60_000L) {
+                current.attempts + 1
+            } else {
+                1
+            }
+            val lockUntil = if (attempts >= MAX_FREE_ATTEMPTS) {
+                now + LOCKOUT_BASE_MS * (1L shl (attempts - MAX_FREE_ATTEMPTS).coerceAtMost(4))
+            } else {
+                0L
+            }
+            AttemptState(attempts, now, lockUntil)
         }
-        val lockUntil = if (attempts >= MAX_FREE_ATTEMPTS) {
-            now + LOCKOUT_BASE_MS * (1L shl (attempts - MAX_FREE_ATTEMPTS).coerceAtMost(4))
-        } else {
-            0L
-        }
-        failedAttempts[key] = AttemptState(attempts, now, lockUntil)
-        return attempts
+        return updated?.attempts ?: 1
     }
 
     fun clearRateLimit(accountKey: String) {

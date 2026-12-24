@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Alarm
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.domain.model.DeviceInfoSnapshot
@@ -63,6 +66,8 @@ fun DeviceHubScreen(
     deviceInfo: DeviceInfoSnapshot,
     installedApps: List<InstalledAppItem>,
     reminders: List<ReminderEntity>,
+    autoOpenReminderDialog: Boolean = false,
+    onConsumeAutoOpenReminder: () -> Unit = {},
     onRunAction: (String) -> Unit,
     onRefreshDevice: () -> Unit,
     onSetAlarm: (Int, Int, String) -> Unit,
@@ -74,6 +79,13 @@ fun DeviceHubScreen(
     val glass = LocalZoyaGlass.current
     var showAlarmDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoOpenReminderDialog) {
+        if (autoOpenReminderDialog) {
+            showReminderDialog = true
+            onConsumeAutoOpenReminder()
+        }
+    }
 
     val actionButtons = listOf(
         Triple("YouTube", Icons.Outlined.PlayCircle, "OPEN_YOUTUBE"),
@@ -249,12 +261,16 @@ fun DeviceHubScreen(
                             value = hourText,
                             onValueChange = { if (it.length <= 2) hourText = it.filter(Char::isDigit) },
                             label = { Text("Hour (0-23)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = minText,
                             onValueChange = { if (it.length <= 2) minText = it.filter(Char::isDigit) },
                             label = { Text("Min (0-59)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                     }

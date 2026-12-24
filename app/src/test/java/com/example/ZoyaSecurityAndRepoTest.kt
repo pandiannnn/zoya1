@@ -148,4 +148,34 @@ class ZoyaSecurityAndRepoTest {
         assertTrue(deact.isSuccess)
         assertTrue(repo.login("alice@zoya.app", "AliceNewPass99").isFailure)
     }
+
+    @Test
+    fun sessionTitle_preservedAfterFirstUserMessage() = runTest {
+        val reg = repo.registerUser("Sam", "sam@zoya.app", "SamPass123", claimCreator = false).getOrThrow()
+        val session = repo.createChatSession(reg.profile.id, "New Conversation", AppLanguage.ENGLISH, AiPersonality.FRIENDLY)
+        repo.saveMessage(reg.profile.id, session.id, "USER", "First topic question", AppLanguage.ENGLISH)
+        repo.saveMessage(reg.profile.id, session.id, "USER", "Second follow-up question", AppLanguage.ENGLISH)
+
+        val sessions = repo.observeChatSessions(reg.profile.id).first()
+        assertEquals("First topic question", sessions.first().title)
+    }
+
+    @Test
+    fun recoverPassword_rateLimitsAfterRepeatedFailures() = runTest {
+        repo.registerUser("Bob", "bob@zoya.app", "BobPass123", claimCreator = false).getOrThrow()
+        repeat(5) {
+            assertTrue(repo.recoverPassword("bob@zoya.app", "ZOYA-0000-0000-0000", "NewPass123").isFailure)
+        }
+        val locked = repo.recoverPassword("bob@zoya.app", "ZOYA-0000-0000-0000", "NewPass123")
+        assertTrue(locked.isFailure)
+        assertTrue(locked.exceptionOrNull()?.message.orEmpty().contains("Too many recovery attempts"))
+    }
+
+    @Test
+    fun securityManager_handlesMalformedInputsGracefully() {
+        assertFalse(security.verifySecret("secret", security.generateSaltBase64(), "!!!not-base64!!!"))
+        assertNull(security.decryptWithKeystore("ks1:AA=="))
+        assertNull(security.decryptWithKeystore("ks1:"))
+        assertNull(security.decryptWithKeystore("unknown_prefix"))
+    }
 }

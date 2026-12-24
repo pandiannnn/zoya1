@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +96,14 @@ fun AuthScreen(
     var newIssuedRecovery by remember { mutableStateOf<String?>(null) }
     var claimCreator by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
+    var revealDemoMfa by remember { mutableStateOf(false) }
+
+    LaunchedEffect(authState) {
+        if (authState is AuthUiState.MfaChallenge || authState is AuthUiState.SignedOut) {
+            mfaCode = ""
+            revealDemoMfa = false
+        }
+    }
 
     val orbPreviewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_zoya_orb_art_1798142116755) else null
 
@@ -165,17 +174,23 @@ fun AuthScreen(
                         )
                         if (!authState.helperCode.isNullOrBlank()) {
                             Spacer(Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, glass.cardBorder),
-                            ) {
-                                Text(
-                                    text = "On-device authenticator preview: ${authState.helperCode}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(10.dp),
-                                )
+                            if (revealDemoMfa) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, glass.cardBorder),
+                                ) {
+                                    Text(
+                                        text = "On-device authenticator code: ${authState.helperCode}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            } else {
+                                TextButton(onClick = { revealDemoMfa = true }) {
+                                    Text("Reveal on-device authenticator code")
+                                }
                             }
                         }
                         Spacer(Modifier.height(14.dp))
@@ -210,13 +225,13 @@ fun AuthScreen(
                     ) {
                         FilterChip(
                             selected = activeTab == AuthTab.LOGIN,
-                            onClick = { activeTab = AuthTab.LOGIN; onClearError() },
+                            onClick = { activeTab = AuthTab.LOGIN; newIssuedRecovery = null; onClearError() },
                             label = { Text("Sign In") },
                             modifier = Modifier.testTag("auth_tab_login"),
                         )
                         FilterChip(
                             selected = activeTab == AuthTab.REGISTER,
-                            onClick = { activeTab = AuthTab.REGISTER; onClearError() },
+                            onClick = { activeTab = AuthTab.REGISTER; newIssuedRecovery = null; onClearError() },
                             label = { Text("Register") },
                             modifier = Modifier.testTag("auth_tab_register"),
                         )
@@ -259,6 +274,7 @@ fun AuthScreen(
                                                 }
                                             },
                                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth().testTag("login_password_input"),
                                         )
@@ -297,6 +313,7 @@ fun AuthScreen(
                                             label = { Text("Password (8+ chars & number)") },
                                             leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                             singleLine = true,
                                             trailingIcon = {
                                                 IconButton(onClick = { showPassword = !showPassword }) {
@@ -360,6 +377,7 @@ fun AuthScreen(
                                             label = { Text("New password") },
                                             leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                                             visualTransformation = PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth().testTag("recover_password_input"),
                                         )

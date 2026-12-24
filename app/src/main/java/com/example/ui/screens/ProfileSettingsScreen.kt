@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -128,12 +130,14 @@ fun ProfileSettingsScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
-                                Icon(
-                                    Icons.Outlined.Person,
-                                    contentDescription = "Default profile avatar",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(36.dp),
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Outlined.Person,
+                                        contentDescription = "Default profile avatar",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -307,12 +311,15 @@ fun ProfileSettingsScreen(
         AlertDialog(
             onDismissRequest = { showEditNameDialog = false },
             title = { Text("Update Display Name") },
-            text = { OutlinedTextField(value = nameDraft, onValueChange = { nameDraft = it }, singleLine = true) },
+            text = { OutlinedTextField(value = nameDraft, onValueChange = { nameDraft = it }, label = { Text("Display name") }, singleLine = true) },
             confirmButton = {
-                Button(onClick = {
-                    onUpdateName(nameDraft)
-                    showEditNameDialog = false
-                }) { Text("Save") }
+                Button(
+                    enabled = nameDraft.trim().length >= 2,
+                    onClick = {
+                        onUpdateName(nameDraft.trim())
+                        showEditNameDialog = false
+                    },
+                ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showEditNameDialog = false }) { Text("Cancel") } },
         )
@@ -341,10 +348,12 @@ fun ProfileSettingsScreen(
             onDismissRequest = onDismissExport,
             title = { Text("Personal Data Export") },
             text = {
-                Text(
-                    text = json.take(1200) + if (json.length > 1200) "\n... (truncated in preview; share full archive)" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = json.take(2400) + if (json.length > 2400) "\n... (truncated in preview; share full archive)" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -353,7 +362,10 @@ fun ProfileSettingsScreen(
                         putExtra(Intent.EXTRA_SUBJECT, "ZOYA Data Export")
                         putExtra(Intent.EXTRA_TEXT, json)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share ZOYA Export"))
+                    try {
+                        context.startActivity(Intent.createChooser(shareIntent, "Share ZOYA Export"))
+                    } catch (_: Exception) {
+                    }
                     onDismissExport()
                 }) { Text("Share JSON") }
             },
