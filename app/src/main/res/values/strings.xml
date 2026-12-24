@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">ZOYA</string>
+    <string name="creator_names">PAL PANDIAN.I , RATHESH B</string>
+    <string name="ai_firebase_notice">AI preview mode: live Gemini responses require enabling Firebase AI Logic.</string>
+    <string name="wake_phrase_hint">Hey ZOYA</string>
+    <string name="mic_permission_rationale">ZOYA needs microphone permission only while you tap the mic or enable active voice listening.</string>
+</resources>

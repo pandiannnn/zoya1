@@ -1,0 +1,8 @@
+{
+  "name": "Remix ZOYA",
+  "description": "ZOYA is a futuristic Liquid Glass multilingual AI voice assistant Android app with multi-user accounts, natural speech, device actions, and Creator Super Admin controls by PAL PANDIAN.I and RATHESH B.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
